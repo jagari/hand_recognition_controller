@@ -21,6 +21,7 @@ dependencies = [
 name = "ai_mouse_tauri"
 version = "0.1.0"
 dependencies = [
+ "core-graphics 0.23.2",
  "enigo",
  "serde",
  "serde_json",

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import { MouseEngine } from "./lib/engine";
+import { invoke } from "@tauri-apps/api/core";
 
 // Windows UI Components
 import { ActivityLog } from "./features/activity/ActivityLog";
@@ -10,6 +11,7 @@ import { GestureRecognitionPanel } from "./features/gesture/GestureRecognitionPa
 import { MouseControlPanel } from "./features/mouse/MouseControlPanel";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
 import { SystemHealthPanel } from "./features/system/SystemHealthPanel";
+import { TelemetryPanel } from "./features/system/TelemetryPanel";
 import type {
   ActivityEvent,
   CalibrationRuntimeState,
@@ -24,6 +26,7 @@ function App() {
   const [engine] = useState(() => new MouseEngine());
   const [isLoaded, setIsLoaded] = useState(false);
   const [mouseEnabled, setMouseEnabled] = useState(true);
+  const [isPresentationMode, setIsPresentationMode] = useState(false);
   const [status, setStatus] = useState("Initializing AI Core...");
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [cameraList, setCameraList] = useState<MediaDeviceInfo[]>([]);
@@ -255,6 +258,9 @@ function App() {
               resolution: streamRes
             });
           } else {
+            if (engine.isPresentationMode) {
+              invoke("set_laser_pointer_visible", { visible: false }).catch(console.error);
+            }
             setMetrics(prev => ({
               ...prev,
               status: isCalibrating ? `CALIBRATING STEP ${calibStep}` : "NO HAND DETECTED",
@@ -480,6 +486,35 @@ function App() {
     });
   };
 
+  useEffect(() => {
+    engine.onGestureTriggered = (gesture: string, action: string) => {
+      const gestureLabel = {
+        Victory: "✌️ Victory",
+        ThumbUp: "👍 ThumbUp",
+        RockOn: "🤘 RockOn",
+        SwipeLeft: "◀️ Swipe Left (이전 슬라이드)",
+        SwipeRight: "▶️ Swipe Right (다음 슬라이드)",
+      }[gesture] || gesture;
+
+      const actionLabel = {
+        none: "없음",
+        copy: "복사하기 (Cmd/Ctrl+C)",
+        paste: "붙여넣기 (Cmd/Ctrl+V)",
+        undo: "실행 취소 (Cmd/Ctrl+Z)",
+        volume_up: "볼륨 크게 (Volume Up)",
+        volume_down: "볼륨 작게 (Volume Down)",
+        mute: "음소거 (Mute)",
+        space: "스페이스바 (Space - 재생/정지)",
+        mission_control: "창 전환 (Mission Control)",
+      }[action] || action;
+
+      pushEvent(`${gestureLabel} 제스처로 ${actionLabel} 실행`, "green");
+    };
+    return () => {
+      engine.onGestureTriggered = undefined;
+    };
+  }, [engine]);
+
   // State Mapping for Windows UI Components
   const cameraState: CameraRuntimeState = {
     status: isLoaded ? "streaming" : "requesting",
@@ -524,6 +559,16 @@ function App() {
     } else {
         pushEvent("마우스 제어가 활성화되었습니다.", "green");
     }
+  };
+
+  const handleTogglePresentation = () => {
+    const nextState = !isPresentationMode;
+    setIsPresentationMode(nextState);
+    engine.isPresentationMode = nextState;
+    if (!nextState) {
+      invoke("set_laser_pointer_visible", { visible: false }).catch(console.error);
+    }
+    pushEvent(nextState ? "발표 모드(가상 레이저 포인터)가 활성화되었습니다." : "발표 모드가 비활성화되었습니다.", nextState ? "blue" : "neutral");
   };
 
   const handleCalibStart = () => {
@@ -610,7 +655,12 @@ function App() {
 
       <section className="dashboard-grid" aria-label="제어 센터 패널">
         <GestureRecognitionPanel vision={visionState} />
-        <MouseControlPanel mouse={mouseState} onToggle={toggleMouse} />
+        <MouseControlPanel 
+          mouse={mouseState} 
+          onToggle={toggleMouse} 
+          isPresentationMode={isPresentationMode} 
+          onTogglePresentation={handleTogglePresentation} 
+        />
         <CalibrationPanel
           calibration={calibrationState}
           isCameraActive={cameraState.status === "streaming"}
@@ -619,7 +669,14 @@ function App() {
         />
         <ActivityLog events={events} />
         <SystemHealthPanel cameraStatus={cameraState.status} visionStatus={visionState.status} mouse={mouseState} />
-        <SettingsPanel mouse={mouseState} />
+        <TelemetryPanel 
+          pinchDistance={metrics.indexRatio}
+          onThreshold={metrics.onThreshold}
+          offThreshold={metrics.offThreshold}
+          fps={metrics.fps}
+          stability={metrics.structuralIntegrity}
+        />
+        <SettingsPanel mouse={mouseState} engine={engine} />
       </section>
     </main>
   );

@@ -10,6 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "ai_mouse_tauri",
@@ -21,6 +22,19 @@
         "decorations": true,
         "transparent": false,
         "resizable": true
+      },
+      {
+        "label": "laser-pointer",
+        "title": "Laser Pointer",
+        "url": "laser.html",
+        "width": 40,
+        "height": 40,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "visible": false,
+        "shadow": false
       }
     ],
     "security": {

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Laser Pointer</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .laser-dot {
+      width: 18px;
+      height: 18px;
+      background-color: #ef4444; /* tailwind red-500 */
+      border-radius: 50%;
+      box-shadow: 0 0 10px #ef4444, 0 0 20px #ef4444, 0 0 30px #ef4444;
+      animation: pulse 1.0s infinite alternate;
+    }
+    @keyframes pulse {
+      from {
+        transform: scale(0.9);
+        box-shadow: 0 0 8px #ef4444, 0 0 15px #ef4444, 0 0 25px #ef4444;
+      }
+      to {
+        transform: scale(1.1);
+        box-shadow: 0 0 14px #ef4444, 0 0 25px #ef4444, 0 0 38px #ef4444;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="laser-dot"></div>
+</body>
+</html>

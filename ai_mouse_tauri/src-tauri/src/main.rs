@@ -92,8 +92,34 @@ mod win_mouse {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod macos_mouse {
+    use core_graphics::event::{CGEvent, CGEventTapLocation, ScrollEventUnit};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    pub fn macos_scroll_mouse(dy: i32) {
+        if let Ok(source) = CGEventSource::new(CGEventSourceStateID::CombinedSessionState) {
+            // We use PIXEL unit for smooth and reliable scrolling.
+            // dy comes from frontend as -scrollAmount. E.g., moving hand down -> dy is negative.
+            // We want to scroll down when dy is negative.
+            // Let's pass -dy * 30 as pixel scroll.
+            let pixel_scroll = -dy * 30;
+            if let Ok(event) = CGEvent::new_scroll_event(
+                source,
+                ScrollEventUnit::PIXEL,
+                1,
+                pixel_scroll,
+                0,
+                0,
+            ) {
+                event.post(CGEventTapLocation::Session);
+            }
+        }
+    }
+}
+
 #[tauri::command]
-fn move_mouse(x: i32, y: i32) {
+fn move_mouse(app: tauri::AppHandle, x: i32, y: i32) {
     #[cfg(target_os = "windows")]
     {
         win_mouse::win_move_mouse(x, y);
@@ -102,6 +128,10 @@ fn move_mouse(x: i32, y: i32) {
     {
         let mut enigo = Enigo::new();
         enigo.mouse_move_to(x, y);
+    }
+
+    if let Some(laser) = app.get_webview_window("laser-pointer") {
+        let _ = laser.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: x - 20, y: y - 20 }));
     }
 }
 
@@ -154,12 +184,17 @@ fn scroll_mouse(dy: i32) {
     {
         win_mouse::win_scroll_mouse(dy);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_mouse::macos_scroll_mouse(dy);
+    }
+    #[cfg(target_os = "linux")]
     {
         let mut enigo = Enigo::new();
         enigo.mouse_scroll_y(dy * 3);
     }
 }
+
 
 #[tauri::command]
 fn trigger_mission_control() {
@@ -191,6 +226,100 @@ fn load_config() -> Option<String> {
     Some(contents)
 }
 
+#[tauri::command]
+fn execute_preset_action(action: String) {
+    use enigo::{Enigo, KeyboardControllable, Key};
+    let mut enigo = Enigo::new();
+    match action.as_str() {
+        "copy" => {
+            #[cfg(target_os = "macos")]
+            {
+                enigo.key_down(Key::Command);
+                enigo.key_click(Key::Layout('c'));
+                enigo.key_up(Key::Command);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                enigo.key_down(Key::Control);
+                enigo.key_click(Key::Layout('c'));
+                enigo.key_up(Key::Control);
+            }
+        }
+        "paste" => {
+            #[cfg(target_os = "macos")]
+            {
+                enigo.key_down(Key::Command);
+                enigo.key_click(Key::Layout('v'));
+                enigo.key_up(Key::Command);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                enigo.key_down(Key::Control);
+                enigo.key_click(Key::Layout('v'));
+                enigo.key_up(Key::Control);
+            }
+        }
+        "undo" => {
+            #[cfg(target_os = "macos")]
+            {
+                enigo.key_down(Key::Command);
+                enigo.key_click(Key::Layout('z'));
+                enigo.key_up(Key::Command);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                enigo.key_down(Key::Control);
+                enigo.key_click(Key::Layout('z'));
+                enigo.key_up(Key::Control);
+            }
+        }
+        "volume_up" => {
+            enigo.key_click(Key::VolumeUp);
+        }
+        "volume_down" => {
+            enigo.key_click(Key::VolumeDown);
+        }
+        "mute" => {
+            enigo.key_click(Key::VolumeMute);
+        }
+        "space" => {
+            enigo.key_click(Key::Space);
+        }
+        "next_slide" => {
+            enigo.key_click(Key::RightArrow);
+        }
+        "prev_slide" => {
+            enigo.key_click(Key::LeftArrow);
+        }
+        "mission_control" => {
+            #[cfg(target_os = "macos")]
+            {
+                enigo.key_down(Key::Control);
+                enigo.key_click(Key::UpArrow);
+                enigo.key_up(Key::Control);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                enigo.key_down(Key::Meta);
+                enigo.key_click(Key::Tab);
+                enigo.key_up(Key::Meta);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command]
+fn set_laser_pointer_visible(app: tauri::AppHandle, visible: bool) {
+    if let Some(laser) = app.get_webview_window("laser-pointer") {
+        if visible {
+            let _ = laser.show();
+        } else {
+            let _ = laser.hide();
+        }
+    }
+}
+
 fn main() {
     let shortcut_plugin = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, _shortcut, event| {
@@ -208,10 +337,29 @@ fn main() {
         })
         .build();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut_plugin)
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::Resized(_) => {
+                        if let Ok(true) = window.is_minimized() {
+                            println!("[Rust] Window minimization detected. Hiding and unminimizing to keep camera active in background.");
+                            let _ = window.hide();
+                            let _ = window.unminimize();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
         .setup(|app| {
+            // Apply click-through to the configured laser-pointer window
+            if let Some(laser_window) = app.get_webview_window("laser-pointer") {
+                let _ = laser_window.set_ignore_cursor_events(true);
+            }
+
             // macOS 환경에서 앱 기동 시 모든 가상 데스크톱(Spaces)에 창이 연동되도록 강제 설정합니다.
             #[cfg(target_os = "macos")]
             for window in app.webview_windows().values() {
@@ -267,7 +415,7 @@ fn main() {
                             if visible {
                                 let _ = window.hide();
                             } else {
-                                let _ = window.show();
+                                  let _ = window.show();
                                 let _ = window.set_focus();
                             }
                         }
@@ -284,8 +432,23 @@ fn main() {
             scroll_mouse,
             trigger_mission_control,
             save_config,
-            load_config
+            load_config,
+            execute_preset_action,
+            set_laser_pointer_visible
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        match event {
+            tauri::RunEvent::Reopen { .. } => {
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            _ => {}
+        }
+    });
 }
+
